@@ -1,0 +1,58 @@
+name: Site Uptime Monitor
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'  # Every 10 min (use */30 for private repos)
+  workflow_dispatch:          # Manual trigger anytime
+
+jobs:
+  check-site:
+    runs-on: ubuntu-latest
+    # Give workflow permission to disable itself
+    permissions:
+      actions: write
+
+    steps:
+      - name: Check if site is up
+        id: check
+        run: |
+          URL="${{ vars.MONITOR_URL }}"
+          HTTP_CODE=$(curl -o /dev/null -s -w "%{http_code}" --max-time 15 "$URL")
+          echo "http_code=$HTTP_CODE" >> $GITHUB_OUTPUT
+          echo "Checked $URL → HTTP $HTTP_CODE"
+
+      - name: Send email if site is UP
+        id: send_mail
+        if: >
+          steps.check.outputs.http_code == '200' ||
+          steps.check.outputs.http_code == '301' ||
+          steps.check.outputs.http_code == '302'
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.GMAIL_USER }}
+          password: ${{ secrets.GMAIL_APP_PASSWORD }}
+          to: ${{ secrets.NOTIFY_EMAIL }}
+          from: Site Monitor <${{ secrets.GMAIL_USER }}>
+          subject: "✅ Site is Back Online!"
+          body: |
+            Good news! The site you were monitoring is back up.
+
+            URL    : ${{ vars.MONITOR_URL }}
+            Status : HTTP ${{ steps.check.outputs.http_code }}
+            Time   : ${{ github.run_started_at }}
+
+            You can now access it at: ${{ vars.MONITOR_URL }}
+
+            Monitoring has been automatically disabled.
+            — Your GitHub Actions Monitor
+
+      - name: Disable this workflow after alert is sent
+        if: steps.send_mail.outcome == 'success'
+        run: |
+          curl -s -X PUT \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/${{ github.repository }}/actions/workflows/check_site.yml/disable
+          echo "Workflow disabled. Job done!"
